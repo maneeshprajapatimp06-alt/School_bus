@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bus Live</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+body{font-family:sans-serif;margin:0;background:#f4f6f8;color:#222}
+header{background:#1a4d8f;color:#fff;padding:14px 16px}
+main{padding:12px;max-width:700px;margin:auto}
+select{width:100%;padding:12px;margin:6px 0;font-size:16px;box-sizing:border-box;border-radius:6px;border:1px solid #bbb;background:#fff}
+#map{height:60vh;border-radius:8px;margin-top:8px}
+#status{font-weight:bold;margin:8px 0}
+#msg{background:#fff3cd;color:#5c3b00;padding:10px;margin:8px 0}
+#msg:empty{display:none}
+</style>
+</head>
+<body>
+<header><b>Bus Live Location</b></header>
+<main>
+<select id="school"></select>
+<select id="bus"></select>
+<div id="status">बस चुनिए</div>
+<div id="map"></div>
+<p id="msg">App load हो रहा है...</p>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const show = t => document.getElementById("msg").textContent = t || "";
+window.addEventListener("error", e => show("Error: " + e.message));
+window.addEventListener("unhandledrejection", e => show("Error: " + (e.reason?.code || e.reason)));
+</script>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+import { getFirestore, collection, doc, getDocs, onSnapshot } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+
+const app = initializeApp({
+  apiKey: "AIzaSyDVjjkUHeWtLjBHG0ZvaUFZNVZ5al1-g-s",
+  authDomain: "school-bus-trecking-264f6.firebaseapp.com",
+  projectId: "school-bus-trecking-264f6",
+  storageBucket: "school-bus-trecking-264f6.firebasestorage.app",
+  messagingSenderId: "666543374240",
+  appId: "1:666543374240:web:f9ecebcb8f0d983f54eec5"
+});
+const db = getFirestore(app);
+const $ = id => document.getElementById(id);
+show("");
+
+const map = L.map("map").setView([20.59, 78.96], 5);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(map);
+let marker = null, unsub = null, first = true;
+
+function fill(sel, snap, label) {
+  const opts = snap.docs.map(d => {
+    const o = document.createElement("option");
+    o.value = d.id; o.textContent = label(d.data());
+    return o;
+  });
+  if (!opts.length) { const o = document.createElement("option"); o.textContent = "कुछ नहीं मिला"; opts.push(o); }
+  sel.replaceChildren(...opts);
+}
+
+function watchBus() {
+  if (unsub) unsub();
+  unsub = null; first = true;
+  if (marker) { map.removeLayer(marker); marker = null; }
+  const sid = $("school").value, bid = $("bus").value;
+  if (!sid || !bid) return;
+  $("status").textContent = "बस की लोकेशन ढूंढ रहे हैं...";
+  unsub = onSnapshot(doc(db, "schools", sid, "buses", bid, "live", "now"), snap => {
+    const v = snap.data();
+    if (!v || v.lat === undefined) { $("status").textContent = "इस बस की लोकेशन अभी नहीं आई।"; return; }
+    const pos = [v.lat, v.lng];
+    if (!marker) marker = L.marker(pos).addTo(map); else marker.setLatLng(pos);
+    if (first) { map.setView(pos, 16); first = false; } else map.panTo(pos);
+    const t = v.updatedAt?.toDate ? v.updatedAt.toDate().toLocaleTimeString() : "";
+    $("status").textContent = (v.active ? "बस चल रही है ✔ " : "बस की यात्रा बंद है ") + t;
+  }, e => show("Location नहीं खुली: " + e.code));
+}
+
+async function loadBuses() {
+  const sid = $("school").value;
+  if (!sid) return;
+  try {
+    fill($("bus"), await getDocs(collection(db, "schools", sid, "buses")), b => "Bus " + b.number);
+    watchBus();
+  } catch (e) { show("Buses नहीं खुलीं: " + e.code); }
+}
+$("school").onchange = loadBuses;
+$("bus").onchange = watchBus;
+
+(async () => {
+  try {
+    fill($("school"), await getDocs(collection(db, "schools")), s => s.name + (s.city ? ", " + s.city : ""));
+    await loadBuses();
+  } catch (e) { show("Schools नहीं खुले: " + e.code); }
+})();
+</script>
+</body>
+</html>
