@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bus Driver</title>
+<style>
+body{font-family:sans-serif;margin:0;background:#f4f6f8;color:#222}
+header{background:#1a4d8f;color:#fff;padding:14px 16px}
+main{padding:16px;max-width:600px;margin:auto}
+input,select,button{width:100%;padding:12px;margin:6px 0;font-size:16px;box-sizing:border-box;border-radius:6px;border:1px solid #bbb;background:#fff}
+button{background:#1a4d8f;color:#fff;border:0}
+#stopBtn{background:#b00020}
+#msg{position:sticky;bottom:0;background:#fff3cd;color:#5c3b00;padding:10px;margin:8px 0}
+#msg:empty{display:none}
+.hide{display:none}
+.big{font-size:20px;font-weight:bold;margin:12px 0}
+</style>
+</head>
+<body>
+<header><b>Bus Driver</b><span id="who" style="display:block;font-size:13px"></span></header>
+<main>
+<section id="login">
+<h2>Driver Login</h2>
+<input id="email" type="email" placeholder="Email">
+<input id="pass" type="password" placeholder="Password">
+<button id="loginBtn">Log in</button>
+</section>
+<section id="app" class="hide">
+<h2>अपनी बस चुनिए</h2>
+<select id="school"></select>
+<select id="bus"></select>
+<div id="status" class="big">Tracking बंद है</div>
+<button id="startBtn">Start trip</button>
+<button id="stopBtn" class="hide">Stop trip</button>
+<button id="outBtn" style="background:#777">Log out</button>
+</section>
+<p id="msg">App load हो रहा है...</p>
+</main>
+<script>
+const show = t => document.getElementById("msg").textContent = t || "";
+window.addEventListener("error", e => show("Error: " + e.message));
+window.addEventListener("unhandledrejection", e => show("Error: " + (e.reason?.code || e.reason)));
+</script>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
+import { getFirestore, collection, doc, getDocs, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+
+const app = initializeApp({
+  apiKey: "AIzaSyDVjjkUHeWtLjBHG0ZvaUFZNVZ5al1-g-s",
+  authDomain: "school-bus-trecking-264f6.firebaseapp.com",
+  projectId: "school-bus-trecking-264f6",
+  storageBucket: "school-bus-trecking-264f6.firebasestorage.app",
+  messagingSenderId: "666543374240",
+  appId: "1:666543374240:web:f9ecebcb8f0d983f54eec5"
+});
+const auth = getAuth(app), db = getFirestore(app);
+const $ = id => document.getElementById(id);
+show("");
+
+$("loginBtn").onclick = async () => {
+  show("Login हो रहा है...");
+  try {
+    await signInWithEmailAndPassword(auth, $("email").value.trim(), $("pass").value);
+    show("");
+  } catch (e) { show("Login failed: " + e.code); }
+};
+$("outBtn").onclick = () => { stop(); signOut(auth); };
+
+function fill(sel, snap, label) {
+  sel.replaceChildren(...snap.docs.map(d => {
+    const o = document.createElement("option");
+    o.value = d.id; o.textContent = label(d.data());
+    return o;
+  }));
+  if (snap.empty) { const o = document.createElement("option"); o.textContent = "कुछ नहीं मिला"; sel.replaceChildren(o); }
+}
+
+async function loadBuses() {
+  const sid = $("school").value;
+  if (!sid) return;
+  try {
+    fill($("bus"), await getDocs(collection(db, "schools", sid, "buses")), b => "Bus " + b.number + " " + (b.driverName || ""));
+  } catch (e) { show("Buses नहीं खुलीं: " + e.code); }
+}
+$("school").onchange = loadBuses;
+
+let watchId = null;
+
+async function send(pos) {
+  const sid = $("school").value, bid = $("bus").value;
+  try {
+    await setDoc(doc(db, "schools", sid, "buses", bid, "live", "now"), {
+      lat: pos.coords.latitude, lng: pos.coords.longitude,
+      speed: pos.coords.speed ?? null, accuracy: pos.coords.accuracy,
+      active: true, updatedAt: serverTimestamp(), driver: auth.currentUser.email
+    });
+    $("status").textContent = "Tracking चालू ✔ " + new Date().toLocaleTimeString();
+    show("");
+  } catch (e) { show("Location नहीं भेजी: " + e.code); }
+}
+
+$("startBtn").onclick = () => {
+  if (!$("bus").value) return show("पहले बस चुनिए");
+  if (!navigator.geolocation) return show("इस फोन में location नहीं है");
+  show("Location की इजाज़त दीजिए...");
+  watchId = navigator.geolocation.watchPosition(send,
+    err => show("Location नहीं मिली: " + err.message),
+    { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+  $("startBtn").classList.add("hide");
+  $("stopBtn").classList.remove("hide");
+  $("school").disabled = $("bus").disabled = true;
+};
+
+async function stop() {
+  if (watchId === null) return;
+  navigator.geolocation.clearWatch(watchId);
+  watchId = null;
+  try {
+    await setDoc(doc(db, "schools", $("school").value, "buses", $("bus").value, "live", "now"), { active: false, updatedAt: serverTimestamp() }, { merge: true });
+  } catch (e) {}
+  $("status").textContent = "Tracking बंद है";
+  $("startBtn").classList.remove("hide");
+  $("stopBtn").classList.add("hide");
+  $("school").disabled = $("bus").disabled = false;
+}
+$("stopBtn").onclick = stop;
+
+onAuthStateChanged(auth, async user => {
+  $("login").classList.toggle("hide", !!user);
+  $("app").classList.toggle("hide", !user);
+  $("who").textContent = user ? user.email : "";
+  if (!user) return;
+  try {
+    fill($("school"), await getDocs(collection(db, "schools")), s => s.name + (s.city ? ", " + s.city : ""));
+    await loadBuses();
+  } catch (e) { show("Schools नहीं खुले: " + e.code); }
+});
+</script>
+</body>
+</html>
