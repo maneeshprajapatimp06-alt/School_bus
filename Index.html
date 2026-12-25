@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>School Bus Tracker - Super Admin</title>
+<style>
+body{font-family:sans-serif;margin:0;background:#f4f6f8;color:#222}
+header{background:#1a4d8f;color:#fff;padding:14px 16px}
+#who{display:block;font-size:13px;overflow-wrap:anywhere}
+main{padding:16px;max-width:600px;margin:auto}
+input,button{width:100%;padding:12px;margin:6px 0;font-size:16px;box-sizing:border-box;border-radius:6px;border:1px solid #bbb}
+button{background:#1a4d8f;color:#fff;border:0}
+.card{background:#fff;padding:12px;margin:8px 0;border-radius:8px;box-shadow:0 1px 3px #0002}
+.card.sel{outline:2px solid #1a4d8f}
+.card button{width:auto;padding:8px 12px;margin:6px 0 0}
+#msg{position:sticky;bottom:0;background:#fff3cd;color:#5c3b00;padding:10px;margin:8px 0}
+#msg:empty{display:none}
+.hide{display:none}
+</style>
+</head>
+<body>
+<header><b>School Bus Tracker (v3)</b><span id="who"></span></header>
+<main>
+<section id="login">
+<h2>Super Admin Login</h2>
+<input id="email" type="email" placeholder="Email">
+<input id="pass" type="password" placeholder="Password">
+<button id="loginBtn">Log in</button>
+</section>
+<section id="app" class="hide">
+<h2>Add school</h2>
+<input id="sname" placeholder="School name">
+<input id="scity" placeholder="City">
+<button id="addBtn">Save school</button>
+<h2>Schools</h2>
+<div id="list"></div>
+<div id="busBox" class="hide">
+<h2 id="busTitle">Buses</h2>
+<input id="bno" placeholder="Bus number">
+<input id="bplate" placeholder="Number plate">
+<input id="bdriver" placeholder="Driver name">
+<input id="bphone" type="tel" placeholder="Driver phone">
+<button id="busBtn">Save bus</button>
+<div id="busList"></div>
+</div>
+<button id="outBtn" style="background:#777">Log out</button>
+</section>
+<p id="msg">App load हो रहा है...</p>
+</main>
+<script>
+const show = t => document.getElementById("msg").textContent = t || "";
+window.addEventListener("error", e => show("Error: " + e.message));
+window.addEventListener("unhandledrejection", e => show("Error: " + (e.reason?.code || e.reason)));
+</script>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
+import { getFirestore, collection, addDoc, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+
+const app = initializeApp({
+  apiKey: "AIzaSyDVjjkUHeWtLjBHG0ZvaUFZNVZ5al1-g-s",
+  authDomain: "school-bus-trecking-264f6.firebaseapp.com",
+  projectId: "school-bus-trecking-264f6",
+  storageBucket: "school-bus-trecking-264f6.firebasestorage.app",
+  messagingSenderId: "666543374240",
+  appId: "1:666543374240:web:f9ecebcb8f0d983f54eec5"
+});
+const auth = getAuth(app), db = getFirestore(app);
+const $ = id => document.getElementById(id);
+show("");
+
+$("loginBtn").onclick = async () => {
+  show("Login हो रहा है...");
+  try {
+    await signInWithEmailAndPassword(auth, $("email").value.trim(), $("pass").value);
+    show("");
+  } catch (e) { show("Login failed: " + e.code); }
+};
+$("outBtn").onclick = () => signOut(auth);
+$("addBtn").onclick = async () => {
+  const name = $("sname").value.trim();
+  if (!name) return show("School का नाम लिखिए");
+  try {
+    await addDoc(collection(db, "schools"), { name, city: $("scity").value.trim(), createdAt: serverTimestamp() });
+    $("sname").value = ""; $("scity").value = ""; show("School save हो गया ✔");
+  } catch (e) { show("Could not save: " + e.code); }
+};
+
+let selId = null, selName = "", unsub, unsubBus;
+
+$("busBtn").onclick = async () => {
+  const bus = { number: $("bno").value.trim(), plate: $("bplate").value.trim(), driverName: $("bdriver").value.trim(), driverPhone: $("bphone").value.trim() };
+  if (!selId) return show("पहले school चुनिए");
+  if (!bus.number) return show("Bus number लिखिए");
+  try {
+    await addDoc(collection(db, "schools", selId, "buses"), { ...bus, createdAt: serverTimestamp() });
+    ["bno","bplate","bdriver","bphone"].forEach(i => $(i).value = "");
+    show("Bus save हो गई ✔");
+  } catch (e) { show("Could not save: " + e.code); }
+};
+
+function pick(id, name) {
+  selId = id; selName = name;
+  $("busBox").classList.remove("hide");
+  $("busTitle").textContent = "Buses: " + name;
+  if (unsubBus) unsubBus();
+  $("busList").textContent = "Buses load हो रही हैं...";
+  unsubBus = onSnapshot(collection(db, "schools", id, "buses"), snap => {
+    if (snap.empty) $("busList").textContent = "इस school में अभी कोई bus नहीं है।";
+    else $("busList").replaceChildren(...snap.docs.map(d => {
+      const b = d.data(), el = document.createElement("div");
+      el.className = "card";
+      el.textContent = "Bus " + b.number + " | " + (b.plate || "-") + " | " + (b.driverName || "-") + " " + (b.driverPhone || "");
+      return el;
+    }));
+  }, e => show("Bus list नहीं खुली: " + e.code));
+  renderSel();
+}
+
+let schools = [];
+function renderSel() {
+  $("list").replaceChildren(...schools.map(d => {
+    const el = document.createElement("div");
+    el.className = "card" + (d.id === selId ? " sel" : "");
+    el.textContent = d.data().name + (d.data().city ? ", " + d.data().city : "");
+    const b = document.createElement("button");
+    b.textContent = "Buses देखें / जोड़ें";
+    b.onclick = () => pick(d.id, d.data().name);
+    el.appendChild(document.createElement("br"));
+    el.appendChild(b);
+    return el;
+  }));
+}
+
+onAuthStateChanged(auth, user => {
+  $("login").classList.toggle("hide", !!user);
+  $("app").classList.toggle("hide", !user);
+  $("who").textContent = user ? user.email : "";
+  if (unsub) unsub();
+  if (unsubBus) unsubBus();
+  unsub = unsubBus = null; selId = null;
+  $("busBox").classList.add("hide");
+  if (!user) return;
+  $("list").textContent = "Schools load हो रहे हैं...";
+  unsub = onSnapshot(collection(db, "schools"), snap => {
+    schools = snap.docs;
+    if (snap.empty) $("list").textContent = "अभी कोई school नहीं है।";
+    else renderSel();
+  }, e => show("School list नहीं खुली: " + e.code));
+});
+</script>
+</body>
+</html>
